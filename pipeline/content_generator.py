@@ -14,8 +14,6 @@ CONTENT_SCHEMA = {
         "properties": {
             "sku": {"type": "string"},
             "product_label": {"type": "string"},
-            "meta_title": {"type": "string"},
-            "meta_description": {"type": "string"},
             "heading": {"type": "string"},
             "intro": {"type": "string"},
             "key_features": {
@@ -41,8 +39,6 @@ CONTENT_SCHEMA = {
         "required": [
             "sku",
             "product_label",
-            "meta_title",
-            "meta_description",
             "heading",
             "intro",
             "key_features",
@@ -60,39 +56,70 @@ def _get_client() -> OpenAI:
     return OpenAI(api_key=get_openai_api_key())
 
 
+def normalise_content_input(extracted_product: dict[str, Any]) -> dict[str, Any]:
+    data = dict(extracted_product)
+
+    product_identity = data.get("product_identity")
+    if not isinstance(product_identity, dict):
+        data["product_identity"] = {}
+
+    technical_specifications = data.get("technical_specifications")
+    if not isinstance(technical_specifications, list):
+        data["technical_specifications"] = []
+
+    content_evidence = data.get("content_evidence")
+    if not isinstance(content_evidence, dict):
+        content_evidence = {}
+        data["content_evidence"] = content_evidence
+
+    content_evidence.setdefault("features", [])
+    content_evidence.setdefault("benefits", [])
+    content_evidence.setdefault("applications", [])
+    content_evidence.setdefault("installation_notes", [])
+    content_evidence.setdefault("sustainability_or_efficiency_notes", [])
+    content_evidence.setdefault("brand_or_range_notes", [])
+
+    return data
+
+
 def build_content_prompt(extracted_product: dict[str, Any]) -> str:
+    content_input = normalise_content_input(extracted_product)
+
     return f"""
-You are an ecommerce product content writer creating accurate, SEO-friendly product descriptions.
+You are an ecommerce product content writer creating accurate product descriptions.
 
 Write reusable product description content using only the supplied product data.
 
 Critical rules:
 - Use the exact product label provided.
 - Do not rename, shorten, rewrite, or embellish the product label.
-- Use the label as the main product name in product_label, heading, meta_title, and intro.
+- Use the label as the main product name in product_label, heading, and intro.
 - Do not hallucinate.
 - Do not add claims, specifications, compatibility, warranties, certifications, capacities, or benefits unless supported by the input.
 - Use UK English.
 - Use a professional, helpful, commercial tone.
-- Keep the writing concise, factual, and readable.
+- Write concise but useful ecommerce copy; include meaningful source-backed detail where available.
 - Avoid exaggerated marketing language.
 - Avoid repetition between sections.
 - If information is missing, return an empty string or empty array for that section.
 - Return JSON only using the requested schema.
 
+Evidence guidance:
+- Prioritise content_evidence for features, benefits, applications, installation notes, sustainability notes, and brand or range notes.
+- Use technical_specifications only when they support readable product copy.
+- Use product_identity to understand the product type and range, but do not invent missing details.
+
 Content requirements:
-- meta_title: SEO-friendly title using the exact label.
-- meta_description: concise factual SEO summary.
 - heading: use the exact product label.
-- intro: short product overview.
-- key_features: factual features with short headings and descriptions.
+- intro: concise product overview with useful source-backed detail where available.
+- key_features: factual features with clear headings and readable descriptions.
 - benefits: practical buyer benefits only.
 - application_notes: installation, usage, or suitability notes if supported.
 - sustainability_notes: only include if supported.
 - why_choose: brand or product confidence statement only if supported.
 
 Input product data:
-{json.dumps(extracted_product, ensure_ascii=False, indent=2)}
+{json.dumps(content_input, ensure_ascii=False, indent=2)}
 """.strip()
 
 
@@ -152,8 +179,6 @@ def generate_all_content(
                 {
                     "sku": product.get("sku", ""),
                     "product_label": product.get("label", ""),
-                    "meta_title": "",
-                    "meta_description": "",
                     "heading": product.get("label", product.get("sku", "")),
                     "intro": "",
                     "key_features": [],

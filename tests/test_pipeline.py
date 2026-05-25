@@ -6,10 +6,19 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from pipeline.content_generator import generate_product_content
+from pipeline.content_generator import (
+    build_content_prompt,
+    generate_all_content,
+    generate_product_content,
+)
 from pipeline.html_formatter import export_product_descriptions_csv, format_product_description
 from pipeline.import_csv import import_products
-from pipeline.pdf_extractor import decompose_label_and_sku
+from pipeline.pdf_extractor import (
+    EXTRACTION_SCHEMA,
+    decompose_label_and_sku,
+    extract_product_from_pdf,
+    normalise_extracted_product,
+)
 
 
 TEST_TMP_ROOT = Path(__file__).resolve().parent / "_tmp"
@@ -76,6 +85,84 @@ class PdfExtractorTests(unittest.TestCase):
             ["100", "12", "Ah", "BAT", "Battery", "V", "Victron"],
         )
 
+    def test_normalise_extracted_product_adds_content_evidence_defaults(self) -> None:
+        data = normalise_extracted_product({"sku": "SKU-1"})
+
+        self.assertEqual(data["technical_specifications"], [])
+        self.assertEqual(data["warnings"], [])
+        self.assertEqual(data["matched_variant"]["match_confidence"], "none")
+        self.assertEqual(data["content_evidence"]["features"], [])
+        self.assertEqual(data["content_evidence"]["benefits"], [])
+        self.assertEqual(data["content_evidence"]["applications"], [])
+        self.assertEqual(data["content_evidence"]["installation_notes"], [])
+        self.assertEqual(
+            data["content_evidence"]["sustainability_or_efficiency_notes"],
+            [],
+        )
+        self.assertEqual(data["content_evidence"]["brand_or_range_notes"], [])
+
+    def test_extract_product_from_pdf_uses_structured_schema_output(self) -> None:
+        class FakeResponses:
+            def __init__(self) -> None:
+                self.kwargs: dict[str, object] | None = None
+
+            def create(self, **kwargs: object) -> SimpleNamespace:
+                self.kwargs = kwargs
+                return SimpleNamespace(
+                    output_text=json.dumps(
+                        {
+                            "sku": "WRONG",
+                            "label": "Wrong Label",
+                            "datasheet_url": "https://wrong.example/file.pdf",
+                            "matched_variant": {
+                                "model": "Model 1",
+                                "match_confidence": "high",
+                                "variant_match_basis": "Model token",
+                            },
+                            "product_identity": {
+                                "brand": "",
+                                "series": "",
+                                "product_type": "Battery",
+                                "phase": "",
+                                "capacity_or_rating": "100Ah",
+                            },
+                            "technical_specifications": {"Capacity": "100Ah"},
+                            "content_evidence": {
+                                "features": [],
+                                "benefits": [],
+                                "applications": [],
+                                "installation_notes": [],
+                                "sustainability_or_efficiency_notes": [],
+                                "brand_or_range_notes": [],
+                            },
+                            "warnings": [],
+                        }
+                    )
+                )
+
+        fake_responses = FakeResponses()
+        fake_client = SimpleNamespace(responses=fake_responses)
+        data = extract_product_from_pdf(
+            {
+                "sku": "SKU-1",
+                "label": "Exact Label",
+                "datasheet_url": "https://example.com/file.pdf",
+            },
+            client=fake_client,
+        )
+
+        text_format = fake_responses.kwargs["text"]["format"]  # type: ignore[index,union-attr]
+        self.assertEqual(text_format["type"], "json_schema")
+        self.assertEqual(text_format["name"], EXTRACTION_SCHEMA["name"])
+        self.assertTrue(text_format["strict"])
+        self.assertEqual(data["sku"], "SKU-1")
+        self.assertEqual(data["label"], "Exact Label")
+        self.assertEqual(data["datasheet_url"], "https://example.com/file.pdf")
+        self.assertEqual(
+            data["technical_specifications"],
+            [{"name": "Capacity", "value": "100Ah", "source_context": ""}],
+        )
+
 
 class HtmlFormatterTests(unittest.TestCase):
     def tearDown(self) -> None:
@@ -138,8 +225,6 @@ class ContentGeneratorTests(unittest.TestCase):
                         {
                             "sku": "WRONG",
                             "product_label": "Renamed Product",
-                            "meta_title": "Renamed Product",
-                            "meta_description": "",
                             "heading": "Renamed Product",
                             "intro": "",
                             "key_features": [],
@@ -160,6 +245,61 @@ class ContentGeneratorTests(unittest.TestCase):
         self.assertEqual(content["sku"], "SKU-1")
         self.assertEqual(content["product_label"], "Exact Product Label")
         self.assertEqual(content["heading"], "Exact Product Label")
+        self.assertNotIn("meta_title", content)
+        self.assertNotIn("meta_description", content)
+
+    def test_build_content_prompt_accepts_new_extractor_shape(self) -> None:
+        prompt = build_content_prompt(
+            {
+                "sku": "SKU-1",
+                "label": "Exact Product Label",
+                "product_identity": {
+                    "brand": "Brand",
+                    "series": "Series",
+                    "product_type": "Battery",
+                    "phase": "",
+                    "capacity_or_rating": "100Ah",
+                },
+                "technical_specifications": [
+                    {
+                        "name": "Capacity",
+                        "value": "100Ah",
+                        "source_context": "Capacity row",
+                    }
+                ],
+                "content_evidence": {
+                    "features": [
+                        {
+                            "feature": "Integrated display",
+                            "supporting_detail": "Shows operating status",
+                            "source_context": "Features list",
+                        }
+                    ],
+                    "benefits": [
+                        {
+                            "benefit": "Easier status checking",
+                            "based_on": "Integrated display",
+                        }
+                    ],
+                },
+            }
+        )
+
+        self.assertIn("content_evidence", prompt)
+        self.assertIn("technical_specifications", prompt)
+        self.assertIn("Integrated display", prompt)
+        self.assertIn("sustainability_or_efficiency_notes", prompt)
+        self.assertNotIn("meta_title", prompt)
+        self.assertNotIn("meta_description", prompt)
+
+    def test_generate_all_content_failure_fallback_excludes_meta_fields(self) -> None:
+        generated = generate_all_content([{"sku": "SKU-1", "label": "Exact Label"}])
+
+        self.assertEqual(generated[0]["sku"], "SKU-1")
+        self.assertEqual(generated[0]["product_label"], "Exact Label")
+        self.assertNotIn("meta_title", generated[0])
+        self.assertNotIn("meta_description", generated[0])
+        self.assertIn("error", generated[0])
 
 
 if __name__ == "__main__":
