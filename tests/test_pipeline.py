@@ -180,16 +180,27 @@ class HtmlFormatterTests(unittest.TestCase):
                         "description": "Compact <design>",
                     }
                 ],
+                "applications": ["Commercial <storage>"],
                 "benefits": ["Easy to fit"],
+                "technical_summary": "Technical <summary>.",
+                "installation_notes": "Install indoors & follow manual.",
+                "efficiency_notes": "Efficient operation <supported>.",
+                "why_choose": "Supported product choice.",
             }
         )
 
-        self.assertIn('class="product-description__heading"', html)
+        self.assertIn(
+            "class='text-[20px] leading-7 font-bold text-black font-segoeui mt-3'",
+            html,
+        )
         self.assertIn("Fast &lt;Battery&gt;", html)
         self.assertIn("Useful &amp; reliable.", html)
-        self.assertIn('class="product-description__features"', html)
         self.assertIn("Compact &lt;design&gt;", html)
-        self.assertIn('class="product-description__benefits"', html)
+        self.assertIn("Commercial &lt;storage&gt;", html)
+        self.assertIn("Technical &lt;summary&gt;.", html)
+        self.assertIn("Install indoors &amp; follow manual.", html)
+        self.assertIn("Efficient operation &lt;supported&gt;.", html)
+        self.assertIn("Supported product choice.", html)
 
     def test_export_product_descriptions_csv(self) -> None:
         tmp_dir = make_tmp_dir()
@@ -213,7 +224,7 @@ class HtmlFormatterTests(unittest.TestCase):
             rows = list(csv.DictReader(f))
 
         self.assertEqual(rows[0]["sku"], "SKU-1")
-        self.assertIn("product-description__intro", rows[0]["product_description"])
+        self.assertIn("text-base leading-7 text-black", rows[0]["product_description"])
 
 
 class ContentGeneratorTests(unittest.TestCase):
@@ -228,10 +239,14 @@ class ContentGeneratorTests(unittest.TestCase):
                             "heading": "Renamed Product",
                             "intro": "",
                             "key_features": [],
+                            "applications": [],
                             "benefits": [],
-                            "application_notes": "",
-                            "sustainability_notes": "",
+                            "technical_summary": "",
+                            "installation_notes": "",
+                            "efficiency_notes": "",
                             "why_choose": "",
+                            "meta_description": "",
+                            "seo_terms": [],
                         }
                     )
                 )
@@ -246,7 +261,8 @@ class ContentGeneratorTests(unittest.TestCase):
         self.assertEqual(content["product_label"], "Exact Product Label")
         self.assertEqual(content["heading"], "Exact Product Label")
         self.assertNotIn("meta_title", content)
-        self.assertNotIn("meta_description", content)
+        self.assertEqual(content["meta_description"], "")
+        self.assertEqual(content["seo_terms"], [])
 
     def test_build_content_prompt_accepts_new_extractor_shape(self) -> None:
         prompt = build_content_prompt(
@@ -290,15 +306,16 @@ class ContentGeneratorTests(unittest.TestCase):
         self.assertIn("Integrated display", prompt)
         self.assertIn("sustainability_or_efficiency_notes", prompt)
         self.assertNotIn("meta_title", prompt)
-        self.assertNotIn("meta_description", prompt)
+        self.assertIn("meta_description", prompt)
 
-    def test_generate_all_content_failure_fallback_excludes_meta_fields(self) -> None:
+    def test_generate_all_content_failure_fallback_includes_empty_schema_fields(self) -> None:
         generated = generate_all_content([{"sku": "SKU-1", "label": "Exact Label"}])
 
         self.assertEqual(generated[0]["sku"], "SKU-1")
         self.assertEqual(generated[0]["product_label"], "Exact Label")
         self.assertNotIn("meta_title", generated[0])
-        self.assertNotIn("meta_description", generated[0])
+        self.assertEqual(generated[0]["meta_description"], "")
+        self.assertEqual(generated[0]["seo_terms"], [])
         self.assertIn("error", generated[0])
 
 

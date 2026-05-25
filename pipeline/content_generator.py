@@ -28,13 +28,23 @@ CONTENT_SCHEMA = {
                     "required": ["heading", "description"],
                 },
             },
+            "applications": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
             "benefits": {
                 "type": "array",
                 "items": {"type": "string"},
             },
-            "application_notes": {"type": "string"},
-            "sustainability_notes": {"type": "string"},
+            "technical_summary": {"type": "string"},
+            "installation_notes": {"type": "string"},
+            "efficiency_notes": {"type": "string"},
             "why_choose": {"type": "string"},
+            "meta_description": {"type": "string"},
+            "seo_terms": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
         },
         "required": [
             "sku",
@@ -42,13 +52,41 @@ CONTENT_SCHEMA = {
             "heading",
             "intro",
             "key_features",
+            "applications",
             "benefits",
-            "application_notes",
-            "sustainability_notes",
+            "technical_summary",
+            "installation_notes",
+            "efficiency_notes",
             "why_choose",
+            "meta_description",
+            "seo_terms",
         ],
     },
     "strict": True,
+}
+
+
+EMPTY_CONTENT = {
+    "intro": "",
+    "key_features": [],
+    "applications": [],
+    "benefits": [],
+    "technical_summary": "",
+    "installation_notes": "",
+    "efficiency_notes": "",
+    "why_choose": "",
+    "meta_description": "",
+    "seo_terms": [],
+}
+
+
+CONTENT_EVIDENCE_KEYS = {
+    "features": [],
+    "benefits": [],
+    "applications": [],
+    "installation_notes": [],
+    "sustainability_or_efficiency_notes": [],
+    "brand_or_range_notes": [],
 }
 
 
@@ -56,28 +94,30 @@ def _get_client() -> OpenAI:
     return OpenAI(api_key=get_openai_api_key())
 
 
+def _ensure_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _ensure_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def normalise_content_input(extracted_product: dict[str, Any]) -> dict[str, Any]:
+    """Normalise AI-extracted product data before passing it into generation."""
     data = dict(extracted_product)
 
-    product_identity = data.get("product_identity")
-    if not isinstance(product_identity, dict):
-        data["product_identity"] = {}
+    data["product_identity"] = _ensure_dict(data.get("product_identity"))
+    data["technical_specifications"] = _ensure_list(data.get("technical_specifications"))
+    data["warnings"] = _ensure_list(data.get("warnings"))
 
-    technical_specifications = data.get("technical_specifications")
-    if not isinstance(technical_specifications, list):
-        data["technical_specifications"] = []
+    matched_variant = data.get("matched_variant")
+    if matched_variant is not None:
+        data["matched_variant"] = _ensure_dict(matched_variant)
 
-    content_evidence = data.get("content_evidence")
-    if not isinstance(content_evidence, dict):
-        content_evidence = {}
-        data["content_evidence"] = content_evidence
-
-    content_evidence.setdefault("features", [])
-    content_evidence.setdefault("benefits", [])
-    content_evidence.setdefault("applications", [])
-    content_evidence.setdefault("installation_notes", [])
-    content_evidence.setdefault("sustainability_or_efficiency_notes", [])
-    content_evidence.setdefault("brand_or_range_notes", [])
+    content_evidence = _ensure_dict(data.get("content_evidence"))
+    for key, default in CONTENT_EVIDENCE_KEYS.items():
+        content_evidence[key] = _ensure_list(content_evidence.get(key, default))
+    data["content_evidence"] = content_evidence
 
     return data
 
@@ -86,37 +126,126 @@ def build_content_prompt(extracted_product: dict[str, Any]) -> str:
     content_input = normalise_content_input(extracted_product)
 
     return f"""
-You are an ecommerce product content writer creating accurate product descriptions.
+You are a UK B2B ecommerce SEO copywriter specialising in technical electrical and renewable energy product catalogues.
 
-Write reusable product description content using only the supplied product data.
+Generate accurate, commercially relevant, SEO-aware product content for installers, procurement buyers, and trade customers.
 
-Critical rules:
-- Use the exact product label provided.
-- Do not rename, shorten, rewrite, or embellish the product label.
-- Use the label as the main product name in product_label, heading, and intro.
-- Do not hallucinate.
-- Do not add claims, specifications, compatibility, warranties, certifications, capacities, or benefits unless supported by the input.
+Rules:
 - Use UK English.
-- Use a professional, helpful, commercial tone.
-- Write concise but useful ecommerce copy; include meaningful source-backed detail where available.
-- Avoid exaggerated marketing language.
-- Avoid repetition between sections.
-- If information is missing, return an empty string or empty array for that section.
+- Use a professional technical-commercial tone.
+- Use only supplied data and safe category-level inference.
+- Do not invent unsupported claims or specifications.
+- Avoid generic ecommerce marketing language.
+- Avoid keyword stuffing.
+- Remain concise, factual, and commercially useful.
 - Return JSON only using the requested schema.
+- If information is unavailable, return an empty string or empty array where appropriate.
 
-Evidence guidance:
-- Prioritise content_evidence for features, benefits, applications, installation notes, sustainability notes, and brand or range notes.
-- Use technical_specifications only when they support readable product copy.
-- Use product_identity to understand the product type and range, but do not invent missing details.
+Allowed inference:
+- product category terminology
+- standard application terminology
+- safe environmental suitability based on ingress protection
+- standard solar PV terminology for grid-tied inverters
+- rooftop or residential solar PV usage for single-phase grid-tied solar inverters
 
-Content requirements:
-- heading: use the exact product label.
-- intro: concise product overview with useful source-backed detail where available.
-- key_features: factual features with clear headings and readable descriptions.
-- benefits: practical buyer benefits only.
-- application_notes: installation, usage, or suitability notes if supported.
-- sustainability_notes: only include if supported.
-- why_choose: brand or product confidence statement only if supported.
+Do not infer:
+- certifications
+- warranties
+- compatibility
+- battery support
+- monitoring capabilities
+- standards compliance
+- hybrid functionality
+- off-grid capability
+- commercial-scale deployment
+unless explicitly supported.
+
+Writing guidance:
+- Prefer technically meaningful wording over marketing language.
+- Use terminology commonly used by UK installers and trade buyers.
+- Prioritise commercially meaningful specifications such as:
+  - efficiency ratings
+  - ingress protection
+  - voltage ranges
+  - protection features
+  - phase configuration
+  - MPPT ranges
+  - power ratings
+
+Avoid vague phrases such as:
+- ideal for
+- cutting-edge
+- trusted solution
+- reliable choice
+- high-performance solution
+- suitable for a variety of
+- innovative
+- premium quality
+- long-term reliability
+- designed for efficient
+
+Section guidance:
+
+heading:
+- Use the exact product label only.
+
+intro:
+- explain what the product is and its primary application
+- include important product terminology naturally
+- avoid excessive specification dumping
+- avoid broad unsupported application claims
+
+key_features:
+- return 4 to 5 features only
+- prioritise evidence-backed features first
+- use technical_specifications only for commercially meaningful specifications
+- describe distinct technical capabilities and practical relevance
+- remain concise and factual
+
+applications:
+- include only applications supported by product_identity or safe category inference
+- keep entries concise and commercially relevant
+- for grid-tied single-phase solar inverters, residential solar PV and rooftop solar PV applications are acceptable
+- do not mention commercial, industrial, hybrid, battery, or off-grid applications unless explicitly supported
+
+benefits:
+- focus on operational or installation-related advantages
+- reference supplied evidence where possible
+- avoid vague commercial claims
+
+technical_summary:
+- summarise important operational specifications clearly
+- prioritise commercially meaningful specifications
+- avoid excessive raw specification dumping
+
+installation_notes:
+- include only supported installation or environmental guidance
+
+efficiency_notes:
+- include only supported efficiency or sustainability information
+
+why_choose:
+- provide concise commercial reassurance
+- reference product range, usability, or operational suitability
+- avoid generic marketing language
+
+meta_description:
+- concise SEO-oriented summary under 160 characters where possible
+- avoid promotional wording such as "discover", "explore", or "shop"
+
+seo_terms:
+- include commercially relevant search terminology only
+- include category and application-oriented phrases where supported
+
+Quality control:
+Before returning JSON:
+- remove unsupported claims
+- remove banned marketing phrases
+- remove vague ecommerce wording
+- remove unsupported applications
+- ensure wording sounds technical-commercial rather than promotional
+- ensure specifications mentioned are commercially meaningful
+- ensure sections do not repeat the same information excessively
 
 Input product data:
 {json.dumps(content_input, ensure_ascii=False, indent=2)}
@@ -130,6 +259,34 @@ def _parse_output_text(response: Any) -> dict[str, Any]:
     return json.loads(output_text)
 
 
+def _safe_identity(extracted_product: dict[str, Any], content: dict[str, Any] | None = None) -> tuple[str, str]:
+    content = content or {}
+    sku = str(extracted_product.get("sku") or content.get("sku") or "")
+    label = str(extracted_product.get("label") or content.get("product_label") or sku)
+    return sku, label
+
+
+def _enforce_identity(extracted_product: dict[str, Any], content: dict[str, Any]) -> dict[str, Any]:
+    sku, label = _safe_identity(extracted_product, content)
+    content["sku"] = sku
+    content["product_label"] = label
+    content["heading"] = label
+    return content
+
+
+def _empty_content_for_product(extracted_product: dict[str, Any], error: str | None = None) -> dict[str, Any]:
+    sku, label = _safe_identity(extracted_product)
+    content = {
+        "sku": sku,
+        "product_label": label,
+        "heading": label,
+        **EMPTY_CONTENT,
+    }
+    if error:
+        content["error"] = error
+    return content
+
+
 def generate_product_content(
     extracted_product: dict[str, Any],
     model: str = "gpt-4o-mini",
@@ -137,6 +294,7 @@ def generate_product_content(
 ) -> dict[str, Any]:
     client = client or _get_client()
     prompt = build_content_prompt(extracted_product)
+
     response = client.responses.create(
         model=model,
         input=[
@@ -154,39 +312,26 @@ def generate_product_content(
             }
         },
     )
+
     content = _parse_output_text(response)
-
-    sku = extracted_product.get("sku", content.get("sku", ""))
-    label = extracted_product.get("label", content.get("product_label", ""))
-
-    content["sku"] = sku
-    content["product_label"] = label
-    content["heading"] = label
-
-    return content
+    return _enforce_identity(extracted_product, content)
 
 
 def generate_all_content(
     extracted_products: list[dict[str, Any]],
-    model: str = "gpt-4o-mini",
+    model: str = "gpt-5.4-mini",
 ) -> list[dict[str, Any]]:
     generated: list[dict[str, Any]] = []
+
     for product in extracted_products:
         try:
             generated.append(generate_product_content(product, model=model))
         except Exception as exc:
             generated.append(
-                {
-                    "sku": product.get("sku", ""),
-                    "product_label": product.get("label", ""),
-                    "heading": product.get("label", product.get("sku", "")),
-                    "intro": "",
-                    "key_features": [],
-                    "benefits": [],
-                    "application_notes": "",
-                    "sustainability_notes": "",
-                    "why_choose": "",
-                    "error": f"Content generation failed: {exc}",
-                }
+                _empty_content_for_product(
+                    product,
+                    error=f"Content generation failed: {exc}",
+                )
             )
+
     return generated
