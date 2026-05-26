@@ -4,5 +4,6 @@ __pycache__/
 .venv/
 .env
 data/*.json
+data/batches/
 output/*.csv
 tests/_tmp/
